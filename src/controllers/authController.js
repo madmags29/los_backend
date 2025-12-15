@@ -39,7 +39,8 @@ exports.sendOTP = async (req, res) => {
 
     console.log(`OTP for ${phoneNumber}: ${otp}`); // For development only
 
-    return res.status(200).json({ message: 'OTP sent successfully' });
+    // Return OTP in response for development convenience (do not use in production)
+    return res.status(200).json({ message: 'OTP sent successfully', otp });
   } catch (error) {
     console.error(error);
     return res.status(500).json({ message: 'Error sending OTP', error: error.message });
@@ -66,46 +67,39 @@ exports.verifyOTPAndLogin = async (req, res) => {
     let user = await User.findOne({ phoneNumber });
 
     if (!user) {
-      // New user - requires invite code (except superadmin)
-      // Allow first user signup without invite code
-      const userCount = await User.countDocuments();
-      const isFirstUser = userCount === 0;
-      
-      if (!inviteCode && !isFirstUser && process.env.ALLOW_FIRST_SIGNUP !== 'true') {
-        return res.status(400).json({ message: 'Invite code is required for new users' });
-      }
+      // Determine if a superadmin already exists
+      const existingSuperadmin = await User.findOne({ role: 'superadmin' });
 
-      let inviteCodeRecord = null;
-      let invitedBy = null;
-
-      // Validate invite code
-      if (inviteCode) {
-        inviteCodeRecord = await InviteCode.findOne({ code: inviteCode, isActive: true });
-
+      if (!existingSuperadmin) {
+        // First superadmin creation allowed without invite code
+        user = await User.create({
+          phoneNumber,
+          name: name || '',
+          email: email || '',
+          role: 'superadmin',
+        });
+      } else {
+        // Superadmin exists: invite code is mandatory and role must be user
+        if (!inviteCode) {
+          return res.status(400).json({ message: 'Invite code is required for new users' });
+        }
+        const inviteCodeRecord = await InviteCode.findOne({ code: inviteCode, isActive: true });
         if (!inviteCodeRecord) {
           return res.status(400).json({ message: 'Invalid or expired invite code' });
         }
-
-        // Check usage limit
         if (inviteCodeRecord.usageCount >= inviteCodeRecord.usageLimit) {
           return res.status(400).json({ message: 'Invite code usage limit exceeded' });
         }
 
-        invitedBy = inviteCodeRecord.createdBy;
-      }
+        user = await User.create({
+          phoneNumber,
+          name: name || '',
+          email: email || '',
+          role: 'user',
+          invitedBy: inviteCodeRecord.createdBy,
+          inviteCodeUsed: inviteCodeRecord._id,
+        });
 
-      // Create new user
-      user = await User.create({
-        phoneNumber,
-        name: name || '',
-        email: email || '',
-        role: isFirstUser ? 'superadmin' : (inviteCode ? 'user' : 'superadmin'), // First user is superadmin
-        invitedBy,
-        inviteCodeUsed: inviteCodeRecord?._id,
-      });
-
-      // Update invite code usage
-      if (inviteCodeRecord) {
         inviteCodeRecord.usageCount += 1;
         inviteCodeRecord.usedBy.push(user._id);
         if (inviteCodeRecord.usageCount >= inviteCodeRecord.usageLimit) {

@@ -6,7 +6,14 @@ exports.getProfile = async (req, res) => {
     if (req.user.userId) query.push({ user: req.user.userId });
     if (req.user.phoneNumber) query.push({ mobile: req.user.phoneNumber });
 
-    const profile = await UserProfile.findOne(query.length ? { $or: query } : {});
+    let profile = await UserProfile.findOne(query.length ? { $or: query } : {});
+
+    // Keep profile.mobile in sync with authenticated phone number
+    if (profile && req.user.phoneNumber && profile.mobile !== req.user.phoneNumber) {
+      profile.mobile = req.user.phoneNumber;
+      await profile.save();
+    }
+
     res.status(200).json({ profile });
   } catch (err) {
     res.status(500).json({ message: 'Failed to fetch profile', error: err.message });
